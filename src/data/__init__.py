@@ -1,1 +1,1 @@
-"""Dataset and preprocessing modules for future phases."""
+"""CIFAR datasets, preprocessing, and reproducible data loaders."""

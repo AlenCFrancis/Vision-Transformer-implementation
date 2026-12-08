@@ -1,0 +1,10 @@
+dataset: cifar10
+roots:
+  local: data/
+  colab: /content/drive/MyDrive/ViT_Project/datasets/
+download: false
+split_seed: 42
+loader_seed: 42
+image_size: 32
+batch_size: 128
+num_workers: 0
