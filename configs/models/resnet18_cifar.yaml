@@ -1,0 +1,4 @@
+architecture: resnet18
+image_size: 32
+in_channels: 3
+num_classes: 10
