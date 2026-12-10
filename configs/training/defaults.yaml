@@ -1,0 +1,51 @@
+experiment:
+  name: cifar_baseline
+  run_id: null
+  output_dir: results
+model:
+  preset: vit_custom
+  overrides: {}
+dataset:
+  name: cifar10
+  root: data
+  image_size: 32
+  download: false
+  num_workers: 0
+training:
+  mode: full
+  batch_size: 128
+  epochs: 100
+  pilot_epochs: 10
+optimizer:
+  name: adamw
+  learning_rate: 0.0005
+  weight_decay: 0.05
+scheduler:
+  name: cosine
+  warmup_epochs: 5
+augmentation:
+  crop_padding: 4
+  horizontal_flip_probability: 0.5
+  randaugment_num_ops: 2
+  randaugment_magnitude: 9
+  random_erasing_probability: 0.25
+  mixup_alpha: 0.8
+  cutmix_alpha: 1.0
+  mix_probability: 1.0
+  mix_switch_probability: 0.5
+regularization:
+  label_smoothing: 0.1
+  stochastic_depth: 0.1
+reproducibility:
+  seed: 42
+  experiment_seeds: [42, 123, 2026]
+  split_seed: 42
+  loader_seed: null
+checkpoint:
+  directory: checkpoints
+  resume_path: null
+logging:
+  directory: logs
+runtime:
+  device: auto
+  mixed_precision: auto

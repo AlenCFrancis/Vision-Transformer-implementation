@@ -8,7 +8,7 @@ from torch.utils.data import DataLoader
 import yaml
 
 from .datasets import create_datasets
-from .transforms import NATIVE_IMAGE_SIZE
+from .transforms import ImageAugmentationConfig, NATIVE_IMAGE_SIZE
 
 
 @dataclass(frozen=True)
@@ -21,6 +21,7 @@ class DataConfig:
     image_size: int = NATIVE_IMAGE_SIZE
     batch_size: int = 128
     num_workers: int = 0
+    image_augmentation: ImageAugmentationConfig = ImageAugmentationConfig()
 
 
 def load_data_config(path, *, environment="local"):
@@ -39,6 +40,7 @@ def create_dataloaders(config):
         split_seed=config.split_seed,
         image_size=config.image_size,
         loader_seed=config.loader_seed,
+        image_augmentation=config.image_augmentation,
     )
     pin_memory = torch.cuda.is_available()
     return {

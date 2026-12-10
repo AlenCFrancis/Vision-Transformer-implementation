@@ -1,0 +1,6 @@
+experiment:
+  name: cifar_baseline
+model:
+  preset: resnet18_cifar
+training:
+  mode: full

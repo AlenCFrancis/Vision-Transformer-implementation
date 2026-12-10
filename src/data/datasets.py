@@ -6,7 +6,7 @@ from sklearn.model_selection import train_test_split
 from torch.utils.data import Dataset
 from torchvision import datasets
 
-from .transforms import build_transforms, training_channel_stats
+from .transforms import ImageAugmentationConfig, build_transforms, training_channel_stats
 
 
 class CIFARSplit(Dataset):
@@ -35,7 +35,10 @@ def stratified_split(targets, split_seed=42):
     )
 
 
-def create_datasets(dataset, root, *, download, split_seed, image_size, loader_seed):
+def create_datasets(
+    dataset, root, *, download, split_seed, image_size, loader_seed,
+    image_augmentation=ImageAugmentationConfig(),
+):
     dataset_types = {"cifar10": datasets.CIFAR10, "cifar100": datasets.CIFAR100}
     if dataset not in dataset_types:
         raise ValueError("Dataset must be cifar10 or cifar100.")
@@ -47,7 +50,7 @@ def create_datasets(dataset, root, *, download, split_seed, image_size, loader_s
     test_data = dataset_type(root, train=False, download=False)
     train_indices, validation_indices = stratified_split(train_data.targets, split_seed)
     stats = training_channel_stats(train_data.data, train_indices)
-    train_transform, eval_transform = build_transforms(stats, image_size, loader_seed)
+    train_transform, eval_transform = build_transforms(stats, image_size, loader_seed, image_augmentation)
 
     return {
         "train": CIFARSplit(train_data, train_indices, train_transform, stats),

@@ -1,0 +1,6 @@
+experiment:
+  name: cifar_baseline
+model:
+  preset: vit_custom
+training:
+  mode: full

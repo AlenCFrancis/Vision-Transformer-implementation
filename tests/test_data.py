@@ -14,6 +14,7 @@ from torch.utils.data import RandomSampler, SequentialSampler
 from scripts.check_data import main
 from src.data import datasets
 from src.data.dataloaders import DataConfig, create_dataloaders, load_data_config
+from src.training import load_training_config, resolve_data_config
 
 
 CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "data.yaml"
@@ -51,6 +52,85 @@ def test_load_data_config():
     assert config == DataConfig()
     colab = load_data_config(CONFIG_PATH, environment="colab")
     assert colab.root.as_posix() == "/content/drive/MyDrive/ViT_Project/datasets"
+
+
+@pytest.mark.parametrize("dataset", ["cifar10", "cifar100"])
+def test_training_augmentation_preserves_legacy_evaluation(dataset, cifar_types, tmp_path):
+    legacy = replace(load_data_config(CONFIG_PATH), dataset=dataset, root=tmp_path, batch_size=8)
+    settings = load_training_config({
+        "dataset": {"name": dataset, "root": str(tmp_path)},
+        "training": {"batch_size": 8},
+        "augmentation": {"random_erasing_probability": 1.0},
+    })
+    augmented = create_dataloaders(resolve_data_config(settings))
+    baseline = create_dataloaders(legacy)
+    for split in ("validation", "test"):
+        images, labels = next(iter(augmented[split]))
+        legacy_images, legacy_labels = next(iter(baseline[split]))
+        assert torch.equal(images, legacy_images)
+        assert torch.equal(labels, legacy_labels)
+
+    images, labels = next(iter(augmented["train"]))
+    legacy_images, legacy_labels = next(iter(baseline["train"]))
+    assert images.shape == (8, 3, 32, 32)
+    assert torch.equal(labels, legacy_labels)
+    assert not torch.equal(images, legacy_images)
+    assert (images == 0).sum() > (legacy_images == 0).sum()
+
+
+def test_training_crop_and_flip_settings_use_existing_preprocessing(cifar_types, tmp_path):
+    settings = load_training_config({
+        "dataset": {"root": str(tmp_path), "image_size": 48},
+        "augmentation": {
+            "crop_padding": 0,
+            "horizontal_flip_probability": 1.0,
+            "randaugment_num_ops": 0,
+            "random_erasing_probability": 0.0,
+        },
+    })
+    loaders = create_dataloaders(resolve_data_config(settings))
+    train = loaders["train"].dataset
+    raw_train = FakeCIFAR(tmp_path, train=True, download=False, num_classes=10)
+    image = Image.fromarray(raw_train.data[train.indices[0]])
+    expected = loaders["validation"].dataset.transform(image.transpose(Image.Transpose.FLIP_LEFT_RIGHT))
+    assert train[0][0].shape == (3, 48, 48)
+    torch.testing.assert_close(train[0][0], expected)
+
+
+def test_randaugment_is_independent_and_can_restore_legacy_training(cifar_types, tmp_path):
+    legacy = replace(load_data_config(CONFIG_PATH), root=tmp_path, batch_size=8)
+    base = {"dataset": {"root": str(tmp_path)}, "training": {"batch_size": 8}}
+    enabled = load_training_config(base, overrides={
+        "augmentation": {"random_erasing_probability": 0.0},
+    })
+    disabled = load_training_config(base, overrides={
+        "augmentation": {"randaugment_num_ops": 0, "random_erasing_probability": 0.0},
+    })
+    legacy_images, legacy_labels = next(iter(create_dataloaders(legacy)["train"]))
+    disabled_images, disabled_labels = next(iter(create_dataloaders(resolve_data_config(disabled))["train"]))
+    enabled_images, enabled_labels = next(iter(create_dataloaders(resolve_data_config(enabled))["train"]))
+    assert torch.equal(disabled_images, legacy_images)
+    assert torch.equal(disabled_labels, legacy_labels)
+    assert torch.equal(enabled_labels, legacy_labels)
+    assert not torch.equal(enabled_images, legacy_images)
+
+
+@pytest.mark.parametrize("num_workers", [0, 1])
+def test_configured_image_pipeline_is_reproducible(cifar_types, tmp_path, num_workers):
+    settings = load_training_config({
+        "dataset": {"root": str(tmp_path), "num_workers": num_workers},
+        "training": {"batch_size": 8},
+    })
+    config = resolve_data_config(settings)
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(8)
+        first = next(iter(create_dataloaders(config)["train"]))
+        torch.manual_seed(99)
+        second = next(iter(create_dataloaders(config)["train"]))
+        before = torch.get_rng_state()
+        create_dataloaders(config)["train"].dataset[0]
+        assert torch.equal(torch.get_rng_state(), before)
+    assert all(torch.equal(left, right) for left, right in zip(first, second))
 
 
 @pytest.mark.parametrize(("name", "num_classes"), [("cifar10", 10), ("cifar100", 100)])

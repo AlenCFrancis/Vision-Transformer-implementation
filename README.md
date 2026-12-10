@@ -39,7 +39,7 @@ The [research log](docs/research_log.md) records the exact versions and verifica
 
 CIFAR-10 and CIFAR-100 each use a stratified 45,000-image training split and a 5,000-image validation split drawn from the original training set. The original 10,000-image test set is preserved. Use the same `split_seed` (default 42) for both models and across model training seeds. The separate `loader_seed` controls training order and augmentation. Reproduce those sequences with the same loader settings, including the worker count. [CIFAR dataset reference](https://www.cs.toronto.edu/~kriz/cifar.html)
 
-Images are RGB at 32 × 32 by default. Training uses a random crop with four pixels of padding and a random horizontal flip. Validation and test use deterministic preprocessing. All splits use channel means and standard deviations calculated from the selected training images. Setting `image_size` resizes images after cropping and flipping where applicable. Mixup, CutMix, RandAugment, and Random Erasing are reserved for Phase 5.
+Images are RGB at 32 × 32 by default. Standalone training loaders use a random crop with four pixels of padding and a random horizontal flip. Validation and test use deterministic preprocessing. All splits use channel means and standard deviations calculated from the selected training images. Setting `image_size` resizes images before tensor conversion. The training experiment configuration adds the augmentation recipe below.
 
 Edit [`configs/data.yaml`](configs/data.yaml) to select the dataset, roots, seeds, image size, batch size, or worker count. The defaults are 128 images per batch and zero workers. Only training batches shuffle. The loaders enable pinned memory when CUDA is available.
 
@@ -324,6 +324,35 @@ On CPU, float32 and bfloat16 autocast both produced finite gradients for all 62 
 
 For future model comparisons, use identical training, validation, and test splits, input resolution, data-efficiency subsets, and experiment seeds. Use comparable training budgets and train both models from random initialization. Justify architecture-specific hyperparameters on their merits. Report parameter counts, computational cost, and training time alongside accuracy. The custom ViT and ResNet-18 differ in parameter count. For CIFAR-10 they have 2,730,634 and 11,173,962 parameters, respectively.
 
+## Training experiment configuration
+
+Phase 5.1 adds shared YAML defaults, per-model experiment examples, and validation for all six presets on CIFAR-10 and CIFAR-100. The default recipe uses AdamW, a learning rate of `0.0005`, weight decay of `0.05`, batches of `128`, and cosine decay after `5` warmup epochs. Full runs use `100` epochs and pilot runs use `10`. The run seed defaults to `42`, with `42`, `123`, and `2026` configured for repeated experiments. See the parameter reference and examples for Windows and Colab. [Training configuration guide](configs/README.md)
+
+The original ViT paper generally used Adam, batches of 4,096, and linear warmup and decay for large-scale supervised pretraining. Appendix B lists dataset-specific exceptions, including cosine decay for ImageNet training from scratch. It used momentum SGD for downstream fine-tuning, including CIFAR. [ViT, Section 4.1 and Appendix B](https://arxiv.org/html/2010.11929#S4.SS1)
+
+Our provisional CIFAR recipe adapts DeiT's use of AdamW, strong augmentation, and stochastic depth in transformers. Its local batch size, epoch budgets, and seed protocol are project choices. DeiT's main experiments used ImageNet and typically trained for 300 epochs. Our experiments are an adaptation of these papers to CIFAR. [DeiT, Section 6](https://proceedings.mlr.press/v139/touvron21a/touvron21a.pdf#page=7)
+
+## Phase 5.2 data augmentation
+
+**Image pipeline.** Training uses padded native CIFAR random cropping for spatial variation, horizontal flipping, RandAugment for geometric and color variation, optional resize, tensor conversion, training-split normalization, then Random Erasing to simulate occlusion. Validation and test use optional resize, tensor conversion, and the same normalization. Standalone `configs/data.yaml` keeps its crop, flip, and normalization recipe. [Augmentation settings and defaults](configs/README.md#augmentation)
+
+**Batch pipeline.** Mixup draws one $\lambda \sim \mathrm{Beta}(\alpha,\alpha)$ per batch and blends each image and target with a randomly paired sample using weights $\lambda$ and $1-\lambda$. CutMix draws from the same family, sizes a rectangle by $\sqrt{1-\lambda}$, and pastes each partner's pixels inside its clipped bounds. The partner target receives weight $A_{\mathrm{clipped}}/(HW)$, where $A_{\mathrm{clipped}}$ is the number of pixels actually replaced. Both operations form a random cycle of partners for batches of two or more samples. The controller picks at most one operation per batch. [Mixup paper](https://arxiv.org/abs/1710.09412) · [CutMix paper](https://arxiv.org/abs/1905.04899)
+
+```python
+from src.data.dataloaders import create_dataloaders
+from src.training import load_training_config, resolve_batch_augmentation, resolve_data_config
+
+settings = load_training_config("configs/training/vit_custom.yaml")
+loaders = create_dataloaders(resolve_data_config(settings))
+augment_batch = resolve_batch_augmentation(settings)
+images, labels = next(iter(loaders["train"]))
+images, targets = augment_batch(images, labels)
+```
+
+Construct the callable once to keep its experiment-seeded random stream across batches. Images stay `(B, 3, H, W)` with the same dtype and device. Integer labels of shape `(B,)` become float32 targets of shape `(B, 10)` or `(B, 100)` on the image device. Skipped batches, including a batch of one, produce one-hot targets for hard labels. The results can feed either ViT or CIFAR ResNet-18. Phase 5.3 owns label smoothing.
+
+The CIFAR recipe uses native padded crop and torchvision’s fixed RandAugment magnitude index and erasing defaults. DeiT used ImageNet, timm-customized RandAugment and erasing, and repeated augmentation. The magnitude scales differ. This phase applies one set of image transforms per sampled image. [DeiT, Data-Augmentation and Table 9](https://arxiv.org/pdf/2012.12877#page=15)
+
 ## GitHub and Colab
 
 1. Review, commit, and push the project changes you want to use in Colab to GitHub.
@@ -357,7 +386,7 @@ The notebook uses `MyDrive/ViT_Project/` for experiment storage. The CIFAR verif
 | `environment/` | Environment records |
 | `datasets/` | CIFAR archives and extracted dataset files |
 
-Set `VIT_DRIVE_MOUNT` to change the Colab mount point or `VIT_DRIVE_ROOT` to change the project directory. Keep generated checkpoints and large results in Drive. Use `{model}_{dataset}_{experiment}_{seed}_{timestamp}` for related artifacts, for example `vit_cifar10_baseline_seed42_20261203`. Use UTC and include the time as `YYYYMMDDTHHMMSSZ` when running the same experiment and seed more than once on a date.
+Set `VIT_DRIVE_MOUNT` to change the Colab mount point or `VIT_DRIVE_ROOT` to change the project directory. Keep generated checkpoints and large results in Drive. Phase 5.1 groups run artifacts under `<experiment.name>/<run_id>`. For standalone diagnostic artifacts, use names such as `vit_cifar10_baseline_seed42_20261203`. Use UTC and include the time as `YYYYMMDDTHHMMSSZ` for repeated diagnostics on the same date.
 
 ## Research references
 

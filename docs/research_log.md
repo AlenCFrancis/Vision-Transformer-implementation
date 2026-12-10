@@ -314,3 +314,21 @@ The CPU command was `python -m scripts.check_sanity --model resnet18_cifar --dev
 ### Comparison protocol
 
 Use the same training, validation, and test splits, input resolution, data-efficiency subsets, and experiment seeds for both architectures. Train both from random initialization with comparable budgets. Justify architecture-specific hyperparameters individually and report computational cost, parameter counts, and training time alongside accuracy. The architectures are not parameter-matched. ResNet-18 has 11,173,962 CIFAR-10 parameters and the custom ViT has 2,730,634.
+
+## 2026-12-10 — Phase 5.1 training configuration
+
+Added shared YAML defaults and separate ViT-Custom and ResNet-18 examples under `configs/training/`. The loader validates both CIFAR datasets against the six existing model presets. It derives RGB channels, image size, and class count from the dataset settings and delegates constructor validation to the Phase 4 factory. ViT presets receive a configurable stochastic depth setting. The loader rejects that field for ResNet-18.
+
+Full and pilot modes select 100 and 10 epochs by default. Warmup is checked against the selected epoch budget. Paired runs can keep split seed 42 while varying the run and loader seed over 42, 123, and 2026. Generated run IDs distinguish repeated runs at the same seed. The path helpers calculate run-specific output, checkpoint, and logging directories under a local working directory or a supplied Drive root.
+
+The offline synthetic smoke check configured CIFAR-100 pilots for ViT-Custom and ResNet-18, confirmed `(1, 100)` CPU logits for both, and round-tripped both run configurations through YAML. Used a temporary directory to verify Drive-style path resolution. CUDA and an actual Colab Drive mount were unavailable in this verification environment.
+
+The Windows CPU baseline reported 208 passed and 9 skipped. The complete suite with Phase 5.1 reported **280 passed, 0 failed, and 9 skipped** in 142.44 seconds with `python -m pytest -q -rs`. The 72 new cases cover YAML defaults and overrides, validation, all model and dataset pairs, runtime policy, pilot and full budgets, portable paths, serialization, and Phase 4 compatibility. All nine skips require CUDA.
+
+## 2026-12-10 — Phase 5.2 data augmentation
+
+The Phase 5.1 training configuration now controls native CIFAR crop padding and flip probability, RandAugment, and Random Erasing. RandAugment runs before tensor conversion and Random Erasing runs after training-split normalization. The same split seed continues to select the same data, and the loader seed fixes image augmentation for a given worker count. Synthetic checks compared the validation and test tensors against standalone loaders and reproduced the standalone training tensors with the two added transforms disabled.
+
+The batch augmenter uses a separate experiment-seeded stream. Mixup blends a random cycle of partners with one Beta coefficient. CutMix shares a rectangle across the batch and weights targets using the clipped area. A rectangle that rounds to zero preserves the targets. A synthetic `(2, 3, 32, 32)` batch became float32 targets of shape `(2, 10)` for CIFAR-10 and `(2, 100)` for CIFAR-100. Both target rows summed to one in each check.
+
+The full Windows suite reported **309 passed and 9 skipped** in 112.61 seconds with `python -m pytest -q -rs`. The added tests covered legacy loader behavior, deterministic training images with zero and one worker, configuration validation, batch blending and target integrity, and synthetic forward passes through ViT-Custom and ResNet-18. All nine skips require CUDA. The batch target interface is ready for Phase 5.3 loss integration, where label smoothing can be handled once.
